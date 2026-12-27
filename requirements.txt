@@ -4,8 +4,10 @@ langchain-community
 pypdf
 pymupdf
 sentence-transformers
+rank-bm25
 chromadb
 faiss-cpu
 langchain-groq
+langchain-huggingface
 python-dotenv
 streamlit

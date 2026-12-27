@@ -5,16 +5,16 @@ from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
 from src.document_loader import DocumentProcessor
-from src.vector_store import VectorStoreManager
+from src.vector_store import DEFAULT_MIN_COSINE_SIMILARITY, VectorStoreManager
 from src.rag_engine import AdvancedRAGEngine
 
 load_dotenv()
 
-app = FastAPI(title="Zero-Hallucination PDF Q&A Engine")
+app = FastAPI(title="PDF Q&A Engine")
 
 # Global state for uploaded PDF document and vector store
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data", "pdf")
@@ -31,7 +31,12 @@ active_document_name: str = "None"
 class QueryRequest(BaseModel):
     question: str
     top_k: int = 4
-    min_score: float = 0.15
+    min_score: float = Field(
+        default=DEFAULT_MIN_COSINE_SIMILARITY,
+        ge=-1.0,
+        le=1.0,
+        description="Cosine cutoff for dense candidates; BM25 keyword candidates remain eligible.",
+    )
 
 
 def initialize_rag_from_dir():
@@ -91,7 +96,7 @@ async def upload_pdf(file: UploadFile = File(...)):
 
 @app.post("/api/query")
 async def query_document(request: QueryRequest):
-    """Execute a query against the uploaded PDF with strict zero-hallucination rules."""
+    """Answer from retrieved PDF context and return the retrieved source references."""
     global global_rag_engine
     
     if not global_rag_engine:
@@ -99,7 +104,7 @@ async def query_document(request: QueryRequest):
             "status": "error",
             "answer": "No PDF document has been uploaded yet. Please upload a PDF file first.",
             "sources": [],
-            "hallucination_guarantee": "Strict Guardrail Active"
+            "citation_note": "No source passages are available until a PDF is indexed."
         })
 
     response = global_rag_engine.query(
@@ -111,11 +116,13 @@ async def query_document(request: QueryRequest):
 
     return JSONResponse({
         "status": "success",
+        "answer_status": response["status"],
         "question": request.question,
         "answer": response["answer"],
         "sources": response["sources"],
         "active_document": active_document_name,
-        "hallucination_guarantee": "Verified Document Context Only"
+        "claims": response.get("claims", []),
+        "citation_note": response["citation_note"]
     })
 
 

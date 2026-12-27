@@ -36,11 +36,11 @@ def run_cli():
     chunks = processor.split_documents(documents)
     print(f"   Generated {len(chunks)} text chunks.")
 
-    print("\n2. Building FAISS Vector Index (HuggingFace sentence-transformers)...")
+    print("\n2. Building hybrid FAISS and BM25 indexes...")
     vector_mgr = VectorStoreManager(model_name="sentence-transformers/all-MiniLM-L6-v2")
     vector_mgr.create_vector_store(chunks)
 
-    print("\n3. Initializing RAG Engine (Groq Llama-3.1-8B)...")
+    print("\n3. Initializing RAG Engine (cross-encoder reranker and Groq Llama-3.1-8B)...")
     rag = AdvancedRAGEngine(vector_manager=vector_mgr)
 
     print("\n4. Running Sample Test Query...")
@@ -51,11 +51,18 @@ def run_cli():
     result = rag.query(test_query, top_k=3, summarize=True)
 
     print(f"\n[Answer]:\n{result['answer']}\n")
+    print(f"[Status]: {result['status']}")
+    print(f"[Citation Note]: {result['citation_note']}\n")
 
     print("[Source Citations]:")
     for src in result['sources']:
-        print(f"  • Doc [{src['index']}]: {src['source_file']} (Page {src['page']}) | Score: {src['similarity_score']}")
-        print(f"    Preview: {src['preview']}\n")
+        dense_score = src["similarity_score"] if src["similarity_score"] is not None else "BM25 only"
+        print(
+            f"  • Doc [{src['index']}]: {src['source_file']} (Page {src['page']}) | "
+            f"Reranker: {src['rerank_score']} | Dense cosine: {dense_score}"
+        )
+        for quote in src.get("evidence_quotes", []) or [src["preview"]]:
+            print(f"    Evidence: {quote}\n")
 
     if result.get('summary'):
         print(f"[Executive Summary]:\n{result['summary']}\n")

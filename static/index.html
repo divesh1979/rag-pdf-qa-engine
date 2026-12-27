@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Zero-Hallucination PDF Q&A Engine</title>
+  <title>PDF Question Answering Engine</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -83,11 +83,11 @@
   <div class="container">
     <header>
       <h1>PDF Question Answering Engine</h1>
-      <p>Ask questions about your document with <strong>Zero Hallucination</strong> guardrails</p>
+      <p>Answers use retrieved PDF text. Check the cited passages to verify each claim.</p>
       
       <div class="badge-bar">
-        <span class="badge green">✓ Zero Hallucination Enforced</span>
-        <span class="badge">Page-Level Citations</span>
+        <span class="badge">Retrieved PDF Passages</span>
+        <span class="badge">Citations are references, not proof</span>
         <span class="badge">FAISS Vector Search</span>
       </div>
     </header>
@@ -132,9 +132,10 @@
       <div id="answerBox" class="answer-box">
         <div class="answer-header">
           <span class="answer-title">Answer</span>
-          <span class="badge green">✓ Strict Document Context</span>
+          <span class="badge">Retrieved context (verify the cited evidence)</span>
         </div>
         <div class="answer-text" id="answerText"></div>
+        <p id="citationNote" class="citation-snippet"></p>
 
         <div class="citations-container" id="citationsContainer">
           <div class="citations-title">Source Document Citations</div>
@@ -205,6 +206,7 @@
       const btnSpinner = document.getElementById('btnSpinner');
       const answerBox = document.getElementById('answerBox');
       const answerText = document.getElementById('answerText');
+      const citationNote = document.getElementById('citationNote');
       const citationsList = document.getElementById('citationsList');
 
       btnText.classList.add('hidden');
@@ -215,21 +217,33 @@
         const res = await fetch(`${API_BASE}/api/query`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question, top_k: 4, min_score: 0.1 })
+          body: JSON.stringify({ question, top_k: 4 })
         });
         const data = await res.json();
 
         answerText.innerText = data.answer;
+        citationNote.innerText = data.citation_note || "";
         citationsList.innerHTML = "";
 
         if (data.sources && data.sources.length > 0) {
           data.sources.forEach(src => {
             const card = document.createElement('div');
             card.className = 'citation-card';
-            card.innerHTML = `
-              <div class="citation-meta">[Doc ${src.index}] ${src.source_file} — Page ${src.page} (Similarity Score: ${src.similarity_score})</div>
-              <div class="citation-snippet">"${src.preview}"</div>
-            `;
+            const metadata = document.createElement('div');
+            metadata.className = 'citation-meta';
+            const denseScore = src.similarity_score === null ? 'BM25 only' : `dense cosine: ${src.similarity_score}`;
+            metadata.textContent = `[Doc ${src.index}] ${src.source_file} — Page ${src.page} (Reranker: ${src.rerank_score}; ${denseScore})`;
+            card.appendChild(metadata);
+
+            const quotes = src.evidence_quotes && src.evidence_quotes.length
+              ? src.evidence_quotes
+              : [src.preview];
+            quotes.forEach(quote => {
+              const snippet = document.createElement('div');
+              snippet.className = 'citation-snippet';
+              snippet.textContent = `"${quote}"`;
+              card.appendChild(snippet);
+            });
             citationsList.appendChild(card);
           });
           document.getElementById('citationsContainer').classList.remove('hidden');
@@ -240,6 +254,7 @@
         answerBox.style.display = 'block';
       } catch (err) {
         answerText.innerText = "Error fetching response from backend.";
+        citationNote.innerText = "No citation-checked answer is available.";
         answerBox.style.display = 'block';
       } finally {
         btnText.classList.remove('hidden');

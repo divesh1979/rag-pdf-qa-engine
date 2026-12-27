@@ -4,7 +4,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from src.document_loader import DocumentProcessor
-from src.vector_store import VectorStoreManager
+from src.vector_store import DEFAULT_MIN_COSINE_SIMILARITY, VectorStoreManager
 from src.rag_engine import AdvancedRAGEngine
 
 load_dotenv()
@@ -109,7 +109,14 @@ def main():
         chunk_size = st.slider("Chunk Size (chars)", min_value=300, max_value=2000, value=800, step=100)
         chunk_overlap = st.slider("Chunk Overlap (chars)", min_value=0, max_value=400, value=150, step=25)
         top_k = st.slider("Top-K Retrieved Chunks", min_value=1, max_value=10, value=4)
-        min_score = st.slider("Min Similarity Score", min_value=0.0, max_value=0.5, value=0.1, step=0.05)
+        min_score = st.slider(
+            "Minimum Dense Cosine Similarity",
+            min_value=-1.0,
+            max_value=1.0,
+            value=DEFAULT_MIN_COSINE_SIMILARITY,
+            step=0.05,
+            help="Filters dense-search candidates only; BM25 keyword matches are also considered. Scores are not confidence probabilities.",
+        )
 
         if st.button("🚀 Index / Rebuild Vector DB", use_container_width=True):
             if build_or_load_vector_store(pdf_dir, chunk_size, chunk_overlap, api_key):
@@ -127,7 +134,7 @@ def main():
     with col1:
         st.metric("Indexed Documents", len(st.session_state.indexed_files))
     with col2:
-        st.metric("Vector Index", "FAISS (MiniLM-L6)" if st.session_state.vector_manager else "Not Loaded")
+        st.metric("Retrieval", "FAISS + BM25 + reranker" if st.session_state.vector_manager else "Not Loaded")
     with col3:
         st.metric("LLM Model", "Llama-3.1-8B (Groq)" if api_key else "Missing Key")
     with col4:
@@ -145,13 +152,18 @@ def main():
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
+            if message.get("citation_note"):
+                st.caption(message["citation_note"])
             if "sources" in message and message["sources"]:
                 with st.expander("📌 Source Citations & Document References"):
                     for src in message["sources"]:
-                        st.markdown(
-                            f"**[Doc {src['index']}] {src['source_file']} (Page {src['page']})** — *Similarity Score: {src['similarity_score']}*\n"
-                            f"> `{src['preview']}`"
+                        st.text(
+                            f"[Doc {src['index']}] {src['source_file']} (Page {src['page']}) "
+                            f"— Reranker: {src['rerank_score']} | "
+                            f"Dense cosine: {src['similarity_score'] if src['similarity_score'] is not None else 'BM25 only'}"
                         )
+                        for quote in src.get("evidence_quotes", []) or [src["preview"]]:
+                            st.code(quote)
 
     # User Query Input
     if prompt := st.chat_input("Ask a question about your indexed documents..."):
@@ -178,20 +190,29 @@ def main():
                 sources = response["sources"]
                 
                 st.markdown(answer_text)
+                if response.get("status") == "unverified":
+                    st.warning(response["citation_note"])
+                elif response.get("citation_note"):
+                    st.caption(response["citation_note"])
                 
                 if sources:
                     with st.expander("📌 Source Citations & Document References"):
                         for src in sources:
-                            st.markdown(
-                                f"**[Doc {src['index']}] {src['source_file']} (Page {src['page']})** — *Similarity Score: {src['similarity_score']}*\n"
-                                f"> `{src['preview']}`"
+                            st.text(
+                                f"[Doc {src['index']}] {src['source_file']} (Page {src['page']}) "
+                                f"— Reranker: {src['rerank_score']} | "
+                                f"Dense cosine: {src['similarity_score'] if src['similarity_score'] is not None else 'BM25 only'}"
                             )
+                            for quote in src.get("evidence_quotes", []) or [src["preview"]]:
+                                st.code(quote)
 
         # Save assistant message to session state
         st.session_state.messages.append({
             "role": "assistant",
             "content": answer_text,
-            "sources": sources
+            "sources": sources,
+            "citation_note": response.get("citation_note"),
+            "status": response.get("status")
         })
 
 
